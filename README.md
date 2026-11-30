@@ -21,7 +21,7 @@ A travel-planning app where people can plan trips, share public travel experienc
 - PostgreSQL database
 - Cloudinary account for image uploads
 - Brevo for SMTP Mailing
-- OpenAI API key for AI trip planning
+- Google Gemini API key for AI trip planning
 
 ## Local Setup
 
@@ -41,12 +41,12 @@ Use the SMTP credentials provided by your email service, and keep them in the se
 ### AI trip planner
 
 The Profile page can generate destination recommendations and day-by-day trip
-plans. The authenticated Express API calls OpenAI and saves a selected plan as
+plans. The authenticated Express API calls Google Gemini and saves a selected plan as
 a regular user trip, so it also appears in **My trips**. The API key must only
 be configured in the server environment, never in the React/Vercel client:
 
-- `OPENAI_API_KEY` - required secret for the server
-- `OPENAI_MODEL` - optional model name; defaults to `gpt-4o-mini`
+- `GEMINI_API_KEY` - required secret for the server
+- `GEMINI_MODEL` - optional model ID; defaults to `gemini-3.5-flash-lite`
 
 Set these variables in the backend deployment environment and locally in the
 Server `.env` file. AI-generated travel details can be outdated; verify

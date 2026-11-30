@@ -118,79 +118,124 @@ const isValidPlan = (plan, expectedDays) =>
     typeof plan.budgetGuidance === "string" &&
     plan.budgetGuidance.length <= 1000
 
-const getProviderErrorMessage = (status, errorCode) => {
-    if (status === 401) {
-        return "OpenAI rejected the server API key. Check OPENAI_API_KEY in the backend deployment and redeploy."
+const getProviderErrorMessage = (status, errorStatus) => {
+    if (status === 401 || status === 403) {
+        return "Gemini rejected the server API key. Check GEMINI_API_KEY, API key restrictions, and Generative Language API access."
     }
 
-    if (status === 403) {
-        return errorCode === "insufficient_permissions"
-            ? "This OpenAI key lacks permission. Enable Write access for the Chat Completions API."
-            : "OpenAI denied this request. Check the key's project access and Chat Completions permissions."
+    if (status === 429 || errorStatus === "RESOURCE_EXHAUSTED") {
+        return "Gemini quota or rate limit reached. Check your Google AI Studio project limits and billing, then try again later."
     }
 
-    if (status === 429) {
-        return errorCode === "insufficient_quota"
-            ? "OpenAI API quota is unavailable. Check billing, credits, and project usage limits."
-            : "OpenAI rate limit reached. Wait briefly and try again."
-    }
-
-    if (status === 404 || errorCode === "model_not_found") {
-        return "The configured OpenAI model is unavailable. Remove OPENAI_MODEL or set it to a model available to your project."
+    if (status === 404) {
+        return "The configured Gemini model is unavailable. Check GEMINI_MODEL and choose a model enabled for your project."
     }
 
     if (status === 400) {
-        return "OpenAI rejected the request. Check the configured model and Chat Completions API access."
+        return "Gemini rejected the request. Check the configured model and the backend deployment logs."
     }
 
-    return "OpenAI could not generate a trip suggestion right now. Check the backend deployment logs and try again."
+    return "Gemini could not generate a trip suggestion right now. Check the backend deployment logs and try again."
 }
 
 const generateTripPlan = asyncHandler(async (req, res) => {
-    const apiKey = process.env.OPENAI_API_KEY
+    const apiKey = process.env.GEMINI_API_KEY
     if (!apiKey) {
-        throw new apiError(503, "AI trip planning is not configured on the server")
+        throw new apiError(503, "AI trip planning is not configured. Set GEMINI_API_KEY on the backend.")
     }
 
     const preferences = validatePlanRequest(req.body || {})
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 45000)
+    const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"
+    const responseSchema = {
+        type: "object",
+        properties: {
+            destination: { type: "string" },
+            overview: { type: "string" },
+            suggestedSpots: {
+                type: "array",
+                items: {
+                    type: "object",
+                    properties: {
+                        name: { type: "string" },
+                        reason: { type: "string" },
+                    },
+                    required: ["name", "reason"],
+                },
+            },
+            itinerary: {
+                type: "array",
+                items: {
+                    type: "object",
+                    properties: {
+                        day: { type: "integer" },
+                        title: { type: "string" },
+                        activities: {
+                            type: "array",
+                            items: { type: "string" },
+                        },
+                    },
+                    required: ["day", "title", "activities"],
+                },
+            },
+            practicalNotes: {
+                type: "array",
+                items: { type: "string" },
+            },
+            budgetGuidance: { type: "string" },
+        },
+        required: [
+            "destination",
+            "overview",
+            "suggestedSpots",
+            "itinerary",
+            "practicalNotes",
+            "budgetGuidance",
+        ],
+    }
 
     let response
     let result
     try {
-        response = await fetch("https://api.openai.com/v1/chat/completions", {
-            method: "POST",
-            headers: {
-                Authorization: `Bearer ${apiKey}`,
-                "Content-Type": "application/json",
-            },
-            signal: controller.signal,
-            body: JSON.stringify({
-                model: process.env.OPENAI_MODEL || "gpt-4o-mini",
-                response_format: { type: "json_object" },
-                temperature: 0.7,
-                max_tokens: 8000,
-                messages: [
-                    {
-                        role: "system",
-                        content: "You are a thoughtful travel planner. Return only a JSON object with destination (string), overview (string), suggestedSpots (array of objects with name and reason strings), itinerary (array of objects with day (integer), title (string), activities (array of strings)), practicalNotes (array of strings), and budgetGuidance (string). The itinerary must contain exactly durationDays entries numbered consecutively from 1. Make suggestions fit the travel pace and interests, and clearly qualify uncertain or time-sensitive travel details. Do not invent current opening hours, prices, transport schedules, or availability.",
+        response = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+            {
+                method: "POST",
+                headers: {
+                    "x-goog-api-key": apiKey,
+                    "Content-Type": "application/json",
+                },
+                signal: controller.signal,
+                body: JSON.stringify({
+                    systemInstruction: {
+                        parts: [{
+                            text: "You are a thoughtful travel planner. Create a practical plan matching the user's preferences. The itinerary must contain exactly the requested number of days numbered consecutively from 1. Clearly qualify uncertain or time-sensitive travel details. Do not invent current opening hours, prices, transport schedules, or availability.",
+                        }],
                     },
-                    {
+                    contents: [{
                         role: "user",
-                        content: JSON.stringify({
-                            destination: preferences.destination || "Suggest a destination that fits the travel preferences",
-                            durationDays: preferences.days,
-                            startDate: preferences.startDate,
-                            endDate: preferences.endDate,
-                            budget: preferences.budget,
-                            interests: preferences.interests,
-                            travelPace: preferences.travelStyle,
-                        }),
+                        parts: [{
+                            text: JSON.stringify({
+                                destination: preferences.destination || "Suggest a destination that fits the travel preferences",
+                                durationDays: preferences.days,
+                                startDate: preferences.startDate,
+                                endDate: preferences.endDate,
+                                budget: preferences.budget,
+                                interests: preferences.interests,
+                                travelPace: preferences.travelStyle,
+                            }),
+                        }],
+                    }],
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema,
+                        temperature: 0.7,
+                        maxOutputTokens: 8192,
                     },
-                ],
-            }),
-        })
+                }),
+            },
+        )
         if (response.ok) {
             result = await response.json()
         }
@@ -198,8 +243,8 @@ const generateTripPlan = asyncHandler(async (req, res) => {
         if (error.name === "AbortError") {
             throw new apiError(504, "Trip suggestions took too long. Please try again.")
         }
-        console.error("AI trip planning request failed:", error.name || "unknown provider error")
-        throw new apiError(502, "Unable to generate trip suggestions right now")
+        console.error("Gemini trip planning request failed:", error.name || "unknown provider error")
+        throw new apiError(502, "Gemini could not generate a trip suggestion right now")
     } finally {
         clearTimeout(timeout)
     }
@@ -213,29 +258,32 @@ const generateTripPlan = asyncHandler(async (req, res) => {
             providerError = {}
         }
 
-        const errorCode = typeof providerError.code === "string"
-            ? providerError.code
-            : typeof providerError.type === "string"
-                ? providerError.type
+        const errorStatus = typeof providerError.status === "string"
+            ? providerError.status
+            : typeof providerError.code === "string"
+                ? providerError.code
                 : "unknown"
-        console.error("OpenAI trip planning request failed:", {
+        console.error("Gemini trip planning request failed:", {
             status: response.status,
-            code: errorCode,
+            statusText: errorStatus,
             requestId: response.headers.get("x-request-id") || "unavailable",
         })
-        throw new apiError(502, getProviderErrorMessage(response.status, errorCode))
+        throw new apiError(502, getProviderErrorMessage(response.status, errorStatus))
     }
 
-    const content = result?.choices?.[0]?.message?.content
+    const content = result?.candidates?.[0]?.content?.parts
+        ?.map((part) => part.text)
+        .filter((text) => typeof text === "string")
+        .join("")
     let plan
     try {
         plan = JSON.parse(content)
     } catch {
-        throw new apiError(502, "The AI provider returned an invalid trip plan")
+        throw new apiError(502, "Gemini returned an invalid trip plan. Try generating it again.")
     }
 
     if (!isValidPlan(plan, preferences.days)) {
-        throw new apiError(502, "The AI provider returned an incomplete trip plan")
+        throw new apiError(502, "Gemini returned an incomplete trip plan. Try generating it again.")
     }
 
     return res
