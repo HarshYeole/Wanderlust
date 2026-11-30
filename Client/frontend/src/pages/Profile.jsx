@@ -9,6 +9,7 @@ import {
   Plane,
   Plus,
   Save,
+  Sparkles,
   Users,
   X,
 } from "lucide-react";
@@ -61,6 +62,7 @@ const Profile = () => {
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
   const [completedTrips, setCompletedTrips] = useState([]);
+  const [plannedTrips, setPlannedTrips] = useState([]);
   const [favorites, setFavorites] = useState([]);
   const [sharedPosts, setSharedPosts] = useState(0);
   const [socialStats, setSocialStats] = useState({
@@ -84,6 +86,8 @@ const Profile = () => {
   });
   const [isPlanning, setIsPlanning] = useState(false);
   const [isCreatingTrip, setIsCreatingTrip] = useState(false);
+  const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
+  const [aiPlan, setAiPlan] = useState(null);
   const [tripForm, setTripForm] = useState({
     destination: "",
     days: "",
@@ -92,6 +96,7 @@ const Profile = () => {
     budget: "",
     description: "",
     itinerary: "",
+    travelStyle: "balanced",
   });
 
   useEffect(() => {
@@ -116,7 +121,9 @@ const Profile = () => {
         ]);
         setUser(responses[0].data.data);
         setProfile(responses[1].data.data);
-        setCompletedTrips((responses[2].data.data || []).filter(isCompleted));
+        const accountTrips = responses[2].data.data || [];
+        setCompletedTrips(accountTrips.filter(isCompleted));
+        setPlannedTrips(accountTrips.filter((trip) => !isCompleted(trip)));
         setFavorites(responses[3].data.data || []);
         setSharedPosts(
           (responses[6].data.data || []).filter((entry) => entry.is_public).length,
@@ -226,15 +233,19 @@ const Profile = () => {
       );
     }
   };
-  const updateTripField = (field) => (event) =>
+  const updateTripField = (field) => (event) => {
+    setAiPlan(null);
     setTripForm({ ...tripForm, [field]: event.target.value });
+  };
   const updateDestinationSearch = (event) => {
     const value = event.target.value;
+    setAiPlan(null);
     setSelectedDestination(null);
     setTripForm((current) => ({ ...current, destination: value }));
   };
 
   const updateTripDates = (field, value) => {
+    setAiPlan(null);
     const nextTrip = { ...tripForm, [field]: value };
     if (nextTrip.start_date && nextTrip.end_date) {
       const days = Math.max(
@@ -272,7 +283,9 @@ const Profile = () => {
       });
       if (isCompleted(data.data))
         setCompletedTrips((currentTrips) => [data.data, ...currentTrips]);
+      else setPlannedTrips((currentTrips) => [data.data, ...currentTrips]);
       setIsPlanning(false);
+      setAiPlan(null);
       setTripForm({
         destination: "",
         days: "",
@@ -281,6 +294,7 @@ const Profile = () => {
         budget: "",
         description: "",
         itinerary: "",
+        travelStyle: "balanced",
       });
       setSelectedDestination(null);
       setPlaceSuggestions([]);
@@ -290,6 +304,117 @@ const Profile = () => {
       toast.error(
         error.response?.data?.message || "Unable to create your trip",
       );
+    } finally {
+      setIsCreatingTrip(false);
+    }
+  };
+
+  const generateAiPlan = async () => {
+    const daysFromDates =
+      tripForm.start_date && tripForm.end_date
+        ? Math.max(
+            1,
+            Math.ceil(
+              (new Date(tripForm.end_date) - new Date(tripForm.start_date)) /
+                86400000,
+            ),
+          )
+        : null;
+    const days = Number(tripForm.days || daysFromDates || 5);
+    if (!Number.isInteger(days) || days < 1 || days > 30) {
+      toast.error("Choose a trip length between 1 and 30 days.");
+      return;
+    }
+
+    setIsGeneratingPlan(true);
+    try {
+      const { data } = await api.post("/trips/planWithAI", {
+        destination: tripForm.destination.trim(),
+        days,
+        start_date: tripForm.start_date || null,
+        end_date: tripForm.end_date || null,
+        budget: tripForm.budget || null,
+        interests: tripForm.description.trim(),
+        travelStyle: tripForm.travelStyle,
+      });
+      setAiPlan(data.data);
+      setTripForm((current) => ({
+        ...current,
+        destination: data.data.destination,
+        days: String(data.data.itinerary.length || days),
+        itinerary: data.data.itinerary
+          .map(
+            (day) =>
+              `Day ${day.day}: ${day.title}\n${day.activities
+                .map((activity) => `- ${activity}`)
+                .join("\n")}`,
+          )
+          .join("\n\n"),
+      }));
+      setSelectedDestination(null);
+      toast.success("Your trip suggestion is ready");
+    } catch (error) {
+      toast.error(
+        error.response?.data?.message || "Unable to generate a trip suggestion",
+      );
+    } finally {
+      setIsGeneratingPlan(false);
+    }
+  };
+
+  const saveAiPlan = async () => {
+    if (!aiPlan) return;
+
+    const notes = [
+      aiPlan.overview,
+      aiPlan.suggestedSpots.length > 0
+        ? `Recommended places:\n${aiPlan.suggestedSpots
+            .map((spot) => `- ${spot.name}: ${spot.reason}`)
+            .join("\n")}`
+        : "",
+      aiPlan.practicalNotes.length > 0
+        ? `Practical notes:\n${aiPlan.practicalNotes.map((note) => `- ${note}`).join("\n")}`
+        : "",
+      aiPlan.budgetGuidance ? `Budget guidance: ${aiPlan.budgetGuidance}` : "",
+      tripForm.description.trim()
+        ? `Your preferences: ${tripForm.description.trim()}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    setIsCreatingTrip(true);
+    try {
+      const { data } = await api.post("/trips/createTrip", {
+        title: aiPlan.destination,
+        description: JSON.stringify({
+          notes,
+          itinerary: tripForm.itinerary.trim(),
+          source: "ai",
+        }),
+        start_date: tripForm.start_date || null,
+        end_date: tripForm.end_date || null,
+        budget: tripForm.budget || null,
+        status: "planned",
+      });
+      setPlannedTrips((currentTrips) => [data.data, ...currentTrips]);
+      setIsPlanning(false);
+      setAiPlan(null);
+      setTripForm({
+        destination: "",
+        days: "",
+        start_date: "",
+        end_date: "",
+        budget: "",
+        description: "",
+        itinerary: "",
+        travelStyle: "balanced",
+      });
+      setSelectedDestination(null);
+      setPlaceSuggestions([]);
+      toast.success("AI trip suggestion saved to My trips");
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Unable to save this trip");
     } finally {
       setIsCreatingTrip(false);
     }
@@ -508,6 +633,96 @@ const Profile = () => {
       </section>
 
       <section className="mt-10">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[.18em] text-emerald-700">
+              Your upcoming plans
+            </p>
+            <h2 className="mt-2 font-display text-4xl text-slate-900">
+              My trips
+            </h2>
+          </div>
+          <Link
+            to="/trips"
+            className="text-sm font-bold text-emerald-800 hover:text-emerald-950"
+          >
+            View all trips
+          </Link>
+        </div>
+        {isLoading ? (
+          <p className="mt-6 text-sm text-slate-500">Loading your trips...</p>
+        ) : plannedTrips.length === 0 ? (
+          <div className="mt-6 rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
+            <p className="text-sm text-slate-600">
+              You do not have any upcoming trips yet.
+            </p>
+            <button
+              type="button"
+              onClick={() => setIsPlanning(true)}
+              className="mt-4 inline-flex items-center gap-2 rounded-full bg-emerald-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-900"
+            >
+              <Sparkles size={16} /> Get an AI trip suggestion
+            </button>
+          </div>
+        ) : (
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {plannedTrips.map((trip) => {
+              let isAiSuggested = false;
+              try {
+                const content = typeof trip.description === "string"
+                  ? JSON.parse(trip.description)
+                  : trip.description;
+                isAiSuggested = content?.source === "ai";
+              } catch {
+                isAiSuggested = false;
+              }
+              return (
+                <article
+                  key={trip.id}
+                  className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-900/5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold uppercase text-amber-800">
+                      {trip.status || "planned"}
+                    </span>
+                    {isAiSuggested && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-800">
+                        <Sparkles size={13} /> AI suggested
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="mt-4 font-display text-2xl text-slate-900">
+                    {trip.title}
+                  </h3>
+                  <p className="mt-2 line-clamp-3 text-sm leading-6 text-slate-500">
+                    {getTripDescription(trip.description) || "No notes added yet."}
+                  </p>
+                  {(trip.start_date || trip.end_date) && (
+                    <p className="mt-4 flex items-center gap-2 text-xs text-slate-500">
+                      <CalendarDays size={14} className="text-emerald-700" />
+                      {trip.start_date
+                        ? new Date(trip.start_date).toLocaleDateString()
+                        : "Date not set"}{" "}
+                      -{" "}
+                      {trip.end_date
+                        ? new Date(trip.end_date).toLocaleDateString()
+                        : "Date not set"}
+                    </p>
+                  )}
+                  <Link
+                    to={`/trips/${trip.id}/itinerary`}
+                    className="mt-5 inline-flex items-center gap-2 rounded-full bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    Edit itinerary
+                  </Link>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="mt-10">
         <p className="text-xs font-bold uppercase tracking-[.18em] text-emerald-700">
           Your history
         </p>
@@ -640,9 +855,8 @@ const Profile = () => {
                   aria-autocomplete="list"
                   aria-expanded={placeSuggestions.length > 0}
                   aria-controls="destination-suggestions"
-                  placeholder="Search any city, region, or country"
+                  placeholder="Leave blank for destination ideas, or enter a place"
                   className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-600"
-                  required
                 />
                 {isSearchingPlaces && <p className="mt-2 text-xs text-slate-500">Searching worldwide locations...</p>}
                 {placeSearchError && <p role="status" className="mt-2 text-xs text-amber-700">{placeSearchError}</p>}
@@ -653,6 +867,7 @@ const Profile = () => {
                         <button
                           type="button"
                           onClick={() => {
+                            setAiPlan(null);
                             setSelectedDestination(place);
                             setTripForm((current) => ({ ...current, destination: place.label }));
                             setPlaceSuggestions([]);
@@ -679,7 +894,6 @@ const Profile = () => {
                       updateTripDates("start_date", event.target.value)
                     }
                     className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-600"
-                    required
                   />
                 </label>
                 <label className="block">
@@ -694,7 +908,6 @@ const Profile = () => {
                       updateTripDates("end_date", event.target.value)
                     }
                     className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-600"
-                    required
                   />
                 </label>
               </div>
@@ -706,10 +919,11 @@ const Profile = () => {
                   <input
                     type="number"
                     min="1"
+                    max="30"
                     value={tripForm.days}
                     onChange={updateTripField("days")}
                     className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-600"
-                    placeholder="Calculated from dates"
+                    placeholder="Calculated from dates (default 5)"
                   />
                 </label>
                 <label className="block">
@@ -728,24 +942,125 @@ const Profile = () => {
               </div>
               <label className="block">
                 <span className="mb-2 block text-sm font-bold text-slate-700">
-                  Notes
+                  Interests and preferences
                 </span>
                 <textarea
                   value={tripForm.description}
                   onChange={updateTripField("description")}
                   className="min-h-24 w-full resize-y rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-600"
-                  placeholder="What do you want to do there?"
+                  placeholder="For example: local food, nature, history, travelling with kids"
                 />
               </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-bold text-slate-700">
+                  Preferred pace
+                </span>
+                <select
+                  value={tripForm.travelStyle}
+                  onChange={updateTripField("travelStyle")}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-600"
+                >
+                  <option value="relaxed">Relaxed</option>
+                  <option value="balanced">Balanced</option>
+                  <option value="packed">Packed with activities</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={generateAiPlan}
+                disabled={isGeneratingPlan || isCreatingTrip}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-emerald-800/20 bg-emerald-50 px-5 py-3 text-sm font-bold text-emerald-900 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                <Sparkles size={17} />
+                {isGeneratingPlan ? "Creating your suggestion..." : "Suggest a trip with AI"}
+              </button>
+              <p className="text-xs leading-5 text-slate-500">
+                Your trip preferences are sent to OpenAI to generate suggestions.
+                AI recommendations are a starting point; verify current prices,
+                opening hours, transport, and local travel guidance before booking.
+              </p>
+              {aiPlan && (
+                <section className="rounded-2xl border border-violet-200 bg-violet-50 p-5">
+                  <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[.16em] text-violet-800">
+                    <Sparkles size={15} /> Your AI trip suggestion
+                  </p>
+                  <h3 className="mt-2 font-display text-2xl text-slate-900">
+                    {aiPlan.destination}
+                  </h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">
+                    {aiPlan.overview}
+                  </p>
+                  {aiPlan.suggestedSpots.length > 0 && (
+                    <div className="mt-4">
+                      <p className="text-sm font-bold text-slate-800">
+                        Recommended places
+                      </p>
+                      <ul className="mt-2 space-y-2">
+                        {aiPlan.suggestedSpots.map((spot) => (
+                          <li key={spot.name} className="text-sm leading-5 text-slate-600">
+                            <span className="font-semibold text-slate-800">
+                              {spot.name}:
+                            </span>{" "}
+                            {spot.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {aiPlan.itinerary.map((day) => (
+                    <div key={day.day} className="mt-4 border-t border-violet-200 pt-3">
+                      <p className="text-sm font-bold text-slate-800">
+                        Day {day.day}: {day.title}
+                      </p>
+                      <ul className="mt-1 list-inside list-disc text-sm leading-6 text-slate-600">
+                        {day.activities.map((activity, index) => (
+                          <li key={`${day.day}-${index}`}>{activity}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                  {aiPlan.practicalNotes.length > 0 && (
+                    <div className="mt-4 border-t border-violet-200 pt-3">
+                      <p className="text-sm font-bold text-slate-800">
+                        Helpful notes
+                      </p>
+                      <ul className="mt-1 list-inside list-disc text-sm leading-6 text-slate-600">
+                        {aiPlan.practicalNotes.map((note, index) => (
+                          <li key={index}>{note}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {aiPlan.budgetGuidance && (
+                    <p className="mt-4 text-sm leading-6 text-slate-600">
+                      <span className="font-bold text-slate-800">
+                        Budget guidance:
+                      </span>{" "}
+                      {aiPlan.budgetGuidance}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={saveAiPlan}
+                    disabled={isCreatingTrip || isGeneratingPlan}
+                    className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-emerald-800 px-5 py-3 text-sm font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-70"
+                  >
+                    <Save size={17} />{" "}
+                    {isCreatingTrip ? "Saving to My trips..." : "Save suggestion to My trips"}
+                  </button>
+                </section>
+              )}
             </div>
-            <button
-              type="submit"
-              disabled={isCreatingTrip}
-              className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-emerald-800 px-5 py-3.5 text-sm font-bold text-white hover:bg-emerald-900 disabled:opacity-70"
-            >
-              <Save size={17} />{" "}
-              {isCreatingTrip ? "Creating trip..." : "Create trip"}
-            </button>
+            {!aiPlan && (
+              <button
+                type="submit"
+                disabled={isCreatingTrip || isGeneratingPlan}
+                className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-emerald-800 px-5 py-3.5 text-sm font-bold text-white hover:bg-emerald-900 disabled:opacity-70"
+              >
+                <Save size={17} />{" "}
+                {isCreatingTrip ? "Creating trip..." : "Create trip"}
+              </button>
+            )}
           </form>
         </div>
       )}

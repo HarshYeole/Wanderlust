@@ -45,7 +45,11 @@ const TripItinerary = ({ tripId: id }) => {
     try {
       const { data } = await api.put(`/trips/updateTrip/${id}`, {
         title: trip.title,
-        description: JSON.stringify({ notes: form.notes.trim(), itinerary: form.itinerary.trim() }),
+        description: JSON.stringify({
+          ...readContent(trip.description),
+          notes: form.notes.trim(),
+          itinerary: form.itinerary.trim(),
+        }),
         start_date: trip.start_date,
         end_date: trip.end_date,
         budget: trip.budget,
