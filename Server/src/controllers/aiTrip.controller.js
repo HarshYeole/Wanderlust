@@ -118,6 +118,34 @@ const isValidPlan = (plan, expectedDays) =>
     typeof plan.budgetGuidance === "string" &&
     plan.budgetGuidance.length <= 1000
 
+const getProviderErrorMessage = (status, errorCode) => {
+    if (status === 401) {
+        return "OpenAI rejected the server API key. Check OPENAI_API_KEY in the backend deployment and redeploy."
+    }
+
+    if (status === 403) {
+        return errorCode === "insufficient_permissions"
+            ? "This OpenAI key lacks permission. Enable Write access for the Chat Completions API."
+            : "OpenAI denied this request. Check the key's project access and Chat Completions permissions."
+    }
+
+    if (status === 429) {
+        return errorCode === "insufficient_quota"
+            ? "OpenAI API quota is unavailable. Check billing, credits, and project usage limits."
+            : "OpenAI rate limit reached. Wait briefly and try again."
+    }
+
+    if (status === 404 || errorCode === "model_not_found") {
+        return "The configured OpenAI model is unavailable. Remove OPENAI_MODEL or set it to a model available to your project."
+    }
+
+    if (status === 400) {
+        return "OpenAI rejected the request. Check the configured model and Chat Completions API access."
+    }
+
+    return "OpenAI could not generate a trip suggestion right now. Check the backend deployment logs and try again."
+}
+
 const generateTripPlan = asyncHandler(async (req, res) => {
     const apiKey = process.env.OPENAI_API_KEY
     if (!apiKey) {
@@ -177,8 +205,25 @@ const generateTripPlan = asyncHandler(async (req, res) => {
     }
 
     if (!response.ok) {
-        console.error("AI trip planning provider returned status:", response.status)
-        throw new apiError(502, "Unable to generate trip suggestions right now")
+        let providerError = {}
+        try {
+            const errorBody = await response.json()
+            providerError = errorBody?.error || {}
+        } catch {
+            providerError = {}
+        }
+
+        const errorCode = typeof providerError.code === "string"
+            ? providerError.code
+            : typeof providerError.type === "string"
+                ? providerError.type
+                : "unknown"
+        console.error("OpenAI trip planning request failed:", {
+            status: response.status,
+            code: errorCode,
+            requestId: response.headers.get("x-request-id") || "unavailable",
+        })
+        throw new apiError(502, getProviderErrorMessage(response.status, errorCode))
     }
 
     const content = result?.choices?.[0]?.message?.content
