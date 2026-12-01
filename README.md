@@ -2,6 +2,8 @@
 
 A travel-planning app where people can plan trips, share public travel experiences, and learn from other travelers' recommendations.
 
+![Wanderlust system architecture](Architecture.png)
+
 ## Features
 
 - Plan trips with dates, budget, notes, and itineraries
