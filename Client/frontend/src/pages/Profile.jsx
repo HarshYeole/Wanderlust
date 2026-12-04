@@ -114,7 +114,7 @@ const Profile = () => {
   const [travelOptions, setTravelOptions] = useState(null);
   const [selectedFlightId, setSelectedFlightId] = useState(null);
   const [selectedHotelId, setSelectedHotelId] = useState(null);
-  const [includeTransitFallback, setIncludeTransitFallback] = useState(false);
+  const [selectedTransitOptions, setSelectedTransitOptions] = useState([]);
   const [tripForm, setTripForm] = useState({
     destination: "",
     origin: "",
@@ -272,7 +272,7 @@ const Profile = () => {
     setTravelOptions(null);
     setSelectedFlightId(null);
     setSelectedHotelId(null);
-    setIncludeTransitFallback(false);
+    setSelectedTransitOptions([]);
     setTripForm((current) => ({ ...current, [field]: event.target.value }));
   };
   const updateDestinationSearch = (event) => {
@@ -384,7 +384,7 @@ const Profile = () => {
       setTravelOptions(null);
       setSelectedFlightId(null);
       setSelectedHotelId(null);
-      setIncludeTransitFallback(false);
+      setSelectedTransitOptions([]);
       setTripForm((current) => ({
         ...current,
         destination: data.data.destination,
@@ -420,7 +420,7 @@ const Profile = () => {
     setTravelOptions(null);
     setSelectedFlightId(null);
     setSelectedHotelId(null);
-    setIncludeTransitFallback(false);
+    setSelectedTransitOptions([]);
     try {
       const { data } = await api.post("/trips/searchOptions", {
         origin: tripForm.origin.trim(),
@@ -451,8 +451,8 @@ const Profile = () => {
       selectedHotel
         ? `Selected stay: ${selectedHotel.name} (${selectedHotel.room}), ${formatTravelPrice(selectedHotel.amount, selectedHotel.currency)} for the stay.`
         : "",
-      includeTransitFallback && travelOptions?.transit?.summary
-        ? "Preferred transport: train or bus alternatives. Recheck current operator schedules and fares before booking."
+      selectedTransitOptions.length
+        ? `Selected train/bus options: ${selectedTransitOptions.join("; ")}. Recheck current operator schedules and fares before booking.`
         : "",
     ].filter(Boolean);
 
@@ -503,8 +503,9 @@ const Profile = () => {
               address: selectedHotel.address,
               bookingUrl: selectedHotel.bookingUrl,
             } : null,
-            transit: includeTransitFallback && travelOptions?.transit?.summary ? {
-              summary: travelOptions.transit.summary,
+            transit: selectedTransitOptions.length ? {
+              options: selectedTransitOptions,
+              summary: selectedTransitOptions.join("\n"),
               sources: travelOptions.transit.sources || [],
             } : null,
           },
@@ -1289,19 +1290,29 @@ const Profile = () => {
                             <div className="mt-4 rounded-xl bg-amber-50 p-4">
                               <div className="flex items-center justify-between gap-3">
                                 <p className="text-sm font-bold text-amber-950">Train and bus alternatives</p>
-                                <button
-                                  type="button"
-                                  aria-pressed={includeTransitFallback}
-                                  disabled={!travelOptions.transit.summary}
-                                  onClick={() => setIncludeTransitFallback((selected) => !selected)}
-                                  className={`rounded-full px-3 py-1.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50 ${includeTransitFallback ? "bg-amber-900 text-white" : "bg-white text-amber-900 ring-1 ring-amber-200"}`}
-                                >
-                                  {includeTransitFallback ? "Selected for trip" : "Add options to trip"}
-                                </button>
                               </div>
-                              <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">
-                                {travelOptions.transit.summary || travelOptions.transit.message}
-                              </p>
+                              <p className="mt-2 text-xs leading-5 text-slate-600">Select one or more options to save with this trip.</p>
+                              {travelOptions.transit.options?.length > 0 ? (
+                                <div className="mt-3 space-y-2">
+                                  {travelOptions.transit.options.map((option, index) => {
+                                    const selected = selectedTransitOptions.includes(option);
+                                    return (
+                                      <button
+                                        key={`${index}-${option}`}
+                                        type="button"
+                                        aria-pressed={selected}
+                                        onClick={() => setSelectedTransitOptions((current) => selected ? current.filter((item) => item !== option) : [...current, option])}
+                                        className={`w-full rounded-xl border p-3 text-left text-sm leading-6 transition ${selected ? "border-amber-800 bg-amber-100 ring-2 ring-amber-800/10" : "border-amber-200 bg-white hover:bg-amber-50"}`}
+                                      >
+                                        <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-amber-900">{selected ? "Selected for trip" : "Select this option"}</span>
+                                        {option}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              ) : (
+                                <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-700">{travelOptions.transit.summary || travelOptions.transit.message}</p>
+                              )}
                               {travelOptions.transit.sources?.length > 0 && (
                                 <div className="mt-3 border-t border-amber-200 pt-3">
                                   <p className="text-xs font-bold text-amber-950">Search sources</p>

@@ -226,11 +226,19 @@ const searchTransit = async (input) => {
             .map((result) => result.search_suggestions)
             .filter((suggestion) => typeof suggestion === "string" && suggestion.trim())
             .slice(0, 5)
+        const bulletOptions = summary.split(/\r?\n/)
+            .filter((line) => /^\s*(?:[-*•]|\d+[.)])\s+/.test(line))
+            .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").replace(/^\*\*(.*?)\*\*:?\s*/, "$1: ").trim())
+            .filter(Boolean)
+            .slice(0, 8)
+        const lineOptions = summary.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^(train|bus)\b/i.test(line)).slice(0, 8)
+        const options = bulletOptions.length ? bulletOptions : (lineOptions.length ? lineOptions : (summary ? [summary] : []))
 
         return {
             status: summary ? "ready" : "empty",
             message: summary ? "Train and bus alternatives found with web search. Confirm prices and schedules with the operator." : "No verified train or bus options were found.",
             summary,
+            options,
             sources,
             suggestions,
         }
