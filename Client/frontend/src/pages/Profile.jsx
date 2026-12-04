@@ -822,7 +822,7 @@ const Profile = () => {
                   {(travelSelections?.flight || travelSelections?.hotel) && (
                     <div className="mt-4 space-y-2 rounded-xl bg-emerald-50 p-3 text-xs text-emerald-950">
                       <p className="font-bold uppercase tracking-wide text-emerald-800">Selected travel</p>
-                      {travelSelections.flight && <p>Flight: {travelSelections.flight.airline}, {travelSelections.flight.from} to {travelSelections.flight.to} · {formatTravelPrice(travelSelections.flight.amount, travelSelections.flight.currency)}</p>}
+                      {travelSelections.flight && <p>One-way flight: {travelSelections.flight.airline}, {travelSelections.flight.from} to {travelSelections.flight.to} · {formatTravelPrice(travelSelections.flight.amount, travelSelections.flight.currency)}</p>}
                       {travelSelections.hotel && <p>Stay: {travelSelections.hotel.name} · {formatTravelPrice(travelSelections.hotel.amount, travelSelections.hotel.currency)} {travelSelections.hotel.priceType === "nightly rate" ? "per night" : "for the stay"}</p>}
                       {travelSelections.transit && <p className="whitespace-pre-line">Train/bus: {travelSelections.transit.summary}</p>}
                     </div>
@@ -1269,7 +1269,7 @@ const Profile = () => {
                                     <div className="flex items-start justify-between gap-3">
                                       <div>
                                         {index === 0 && <span className="mb-2 inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-amber-900">Cheapest found</span>}
-                                        <p className="font-bold text-slate-900">{offer.airline}</p>
+                                        <p className="font-bold text-slate-900">{offer.airline} <span className="font-normal text-slate-500">· One way</span></p>
                                         <p className="mt-1 text-xs text-slate-500">{(offer.legs || [{ from: offer.from, to: offer.to }]).map((leg) => `${leg.from} → ${leg.to}`).join(" · ")}{offer.stops === 0 ? " · direct" : ` · ${offer.stops} stop${offer.stops === 1 ? "" : "s"}`}</p>
                                       </div>
                                       <p className="shrink-0 text-right text-lg font-bold text-emerald-900">{formatTravelPrice(offer.amount, offer.currency)}</p>
@@ -1369,7 +1369,7 @@ const Profile = () => {
                                       <p className="shrink-0 text-right text-lg font-bold text-emerald-900">{formatTravelPrice(hotel.amount, hotel.currency)}</p>
                                     </div>
                                     {hotel.address && <p className="mt-3 text-xs text-slate-600">{hotel.address}</p>}
-                                    <p className="mt-1 text-xs text-slate-500">{hotel.priceType === "nightly rate" ? "Nightly rate" : "Total stay price"} · {hotel.cancellation} · Select to add to your trip</p>
+                                    <p className="mt-1 text-xs text-slate-500">{hotel.priceType === "estimated total" ? "Estimated stay total (nightly rate × nights; taxes may differ)" : hotel.priceType === "nightly rate" ? "Nightly rate" : "Total stay price"} · {hotel.cancellation} · Select to add to your trip</p>
                                   </button>
                                   {hotel.bookingUrl && <a href={hotel.bookingUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex text-xs font-semibold text-emerald-800 underline">View booking provider</a>}
                                   </div>

@@ -21,6 +21,22 @@ const providerMessage = (provider, status) => {
     return `${provider} could not return options right now.`
 }
 
+const positiveRate = (...values) => {
+    for (const value of values) {
+        const amount = Number(value)
+        if (Number.isFinite(amount) && amount > 0) return amount
+    }
+    return null
+}
+
+const stayNights = (checkIn, checkOut) => {
+    const start = Date.parse(`${checkIn}T00:00:00Z`)
+    const end = Date.parse(`${checkOut}T00:00:00Z`)
+    return Number.isFinite(start) && Number.isFinite(end) && end > start
+        ? Math.round((end - start) / 86400000)
+        : 1
+}
+
 const resolveFlightLocation = async (query, apiKey) => {
     const value = query.trim()
     if (/^[A-Z]{3}$/i.test(value)) return { id: value.toUpperCase(), name: value.toUpperCase() }
@@ -112,8 +128,7 @@ const searchFlights = async (input) => {
         url.searchParams.set("departure_id", origin.id)
         url.searchParams.set("arrival_id", destination.id)
         url.searchParams.set("outbound_date", input.startDate)
-        url.searchParams.set("return_date", input.endDate)
-        url.searchParams.set("type", "1")
+        url.searchParams.set("type", "2")
         url.searchParams.set("adults", String(input.travelers))
         url.searchParams.set("currency", input.currency)
         url.searchParams.set("hl", "en")
@@ -154,24 +169,41 @@ const searchHotels = async (input) => {
         url.searchParams.set("currency", input.currency)
         url.searchParams.set("hl", "en")
         url.searchParams.set("sort_by", "3")
+        url.searchParams.set("gl", "in")
         const { response, body } = await requestJson(url, {}, 30000)
         if (!response.ok || body?.error) return { status: "unavailable", message: providerMessage("SerpApi hotel search", response.status), hotels: [] }
 
         const properties = Array.isArray(body?.properties) ? body.properties : []
-        const hotels = properties.map((property, index) => ({
-            id: property.property_token || `${property.name || "stay"}-${index}`,
-            hotelId: property.property_token || "",
-            name: property.name || "Accommodation",
-            room: property.type || property.hotel_class || "Stay",
-            amount: Number(property.total_rate?.extracted_after_taxes_fees ?? property.total_rate?.extracted_lowest ?? property.total_rate?.extracted_display_price ?? property.rate_per_night?.extracted_after_taxes_fees ?? property.rate_per_night?.extracted_lowest ?? property.rate_per_night?.extracted_display_price),
-            currency: input.currency,
-            rating: property.overall_rating || property.rating || property.extracted_hotel_class || null,
-            address: property.address || "",
-            image: property.images?.[0]?.thumbnail || property.thumbnail || "",
-            cancellation: property.prices?.[0]?.source ? `Rates via ${property.prices[0].source}; verify cancellation terms` : "Check cancellation terms with the booking provider",
-            priceType: property.total_rate ? "total stay" : "nightly rate",
-            bookingUrl: property.prices?.[0]?.link || property.link || "",
-        })).filter((hotel) => Number.isFinite(hotel.amount)).sort((left, right) => left.amount - right.amount).slice(0, 10)
+        const nights = stayNights(input.startDate, input.endDate)
+        const responseCurrency = body?.search_parameters?.currency || input.currency
+        const hotels = properties.map((property, index) => {
+            const total = positiveRate(
+                property.total_rate?.extracted_after_taxes_fees,
+                property.total_rate?.extracted_lowest,
+                property.total_rate?.extracted_display_price,
+            )
+            const nightly = positiveRate(
+                property.rate_per_night?.extracted_after_taxes_fees,
+                property.rate_per_night?.extracted_lowest,
+                property.rate_per_night?.extracted_display_price,
+            )
+            const amount = total ?? (nightly ? nightly * nights : null)
+            if (!amount) return null
+            return {
+                id: property.property_token || `${property.name || "stay"}-${index}`,
+                hotelId: property.property_token || "",
+                name: property.name || "Accommodation",
+                room: property.type || property.hotel_class || "Stay",
+                amount,
+                currency: responseCurrency,
+                rating: property.overall_rating || property.rating || property.extracted_hotel_class || null,
+                address: property.address || "",
+                image: property.images?.[0]?.thumbnail || property.thumbnail || "",
+                cancellation: property.prices?.[0]?.source ? `Rates via ${property.prices[0].source}; verify cancellation terms` : "Check cancellation terms with the booking provider",
+                priceType: total ? "total stay" : "estimated total",
+                bookingUrl: property.prices?.[0]?.link || property.link || "",
+            }
+        }).filter(Boolean).sort((left, right) => left.amount - right.amount).slice(0, 10)
         return {
             status: hotels.length ? "ready" : "empty",
             message: hotels.length ? "Accommodation options sorted by displayed stay price. Confirm the final rate and terms with the booking provider." : "No priced stays were returned for these dates.",
@@ -192,7 +224,7 @@ const searchTransit = async (input) => {
     }
 
     const model = process.env.GEMINI_TRANSIT_MODEL || "gemini-4-hydrogen"
-    const prompt = `Search the web for real train and bus travel options for this trip: origin ${input.origin}; destination ${input.destination}; depart ${input.startDate}; return ${input.endDate || "one way"}; travelers ${input.travelers}. Find up to five useful options, prioritizing the lowest published fare when a fare is shown. Do not invent operators, routes, schedules, durations, prices, or availability. If you cannot verify a price or date-specific service, say so clearly. Summarize each option as a short bullet with mode, operator, route, timing or duration when available, and fare/currency when available. Include source URLs in the answer where possible. If you find no credible results, say that no verified train or bus options were found.`
+    const prompt = `Search the web for real one-way train and bus travel options for this trip: origin ${input.origin}; destination ${input.destination}; depart ${input.startDate}; travelers ${input.travelers}. Find up to five useful options, prioritizing the lowest published fare when a fare is shown. Do not invent operators, routes, schedules, durations, prices, or availability. If you cannot verify a price or date-specific service, say so clearly. Summarize each option as a short bullet with mode, operator, route, timing or duration when available, and fare/currency when available. Include source URLs in the answer where possible. If you find no credible results, say that no verified train or bus options were found.`
 
     try {
         const { response, body } = await requestJson(GEMINI_INTERACTIONS_API, {
