@@ -26,28 +26,44 @@ const resolveFlightLocation = async (query, apiKey) => {
     if (/^[A-Z]{3}$/i.test(value)) return { id: value.toUpperCase(), name: value.toUpperCase() }
     if (/^\/[mg]\//.test(value)) return { id: value, name: value }
 
-    const url = new URL(SERPAPI_API)
-    url.searchParams.set("engine", "google_flights_autocomplete")
-    url.searchParams.set("api_key", apiKey)
-    url.searchParams.set("q", value)
-    url.searchParams.set("hl", "en")
-    const { response, body } = await requestJson(url)
-    if (!response.ok || body?.error) {
-        throw new Error(body?.error || providerMessage("SerpApi flight location search", response.status))
+    const embeddedAirportCode = value.match(/\(([A-Z]{3})\)|\b([A-Z]{3})\s+airport\b/i)
+    if (embeddedAirportCode) {
+        const code = (embeddedAirportCode[1] || embeddedAirportCode[2]).toUpperCase()
+        return { id: code, name: value }
     }
 
-    const suggestions = Array.isArray(body?.suggestions) ? body.suggestions : []
-    const normalizedQuery = value.toLowerCase().replace(/[^a-z0-9]/g, "")
-    const sameName = suggestions.find((suggestion) =>
-        String(suggestion.name || "").toLowerCase().replace(/[^a-z0-9]/g, "") === normalizedQuery
-    )
-    const airportPreferred = /airport|\([a-z]{3}\)/i.test(value)
-        ? suggestions.find((suggestion) => suggestion.type === "airport")
-        : null
-    const suggestion = sameName || airportPreferred || suggestions.find((item) => item.type === "city") || suggestions[0]
-    const id = suggestion?.id || suggestion?.airports?.[0]?.id
-    if (!id) return null
-    return { id, name: suggestion.name || value }
+    const queries = [...new Set([
+        value,
+        value.split(",")[0].trim(),
+        value.replace(/\s+(international\s+)?airport$/i, "").trim(),
+    ].filter(Boolean))]
+
+    for (const searchQuery of queries) {
+        const url = new URL(SERPAPI_API)
+        url.searchParams.set("engine", "google_flights_autocomplete")
+        url.searchParams.set("api_key", apiKey)
+        url.searchParams.set("q", searchQuery)
+        url.searchParams.set("hl", "en")
+        const { response, body } = await requestJson(url)
+        const noMatches = /hasn't returned any results|no results/i.test(body?.error || "")
+        if (!response.ok && !noMatches) {
+            throw new Error(body?.error || providerMessage("SerpApi flight location search", response.status))
+        }
+        if (body?.error && !noMatches) throw new Error(body.error)
+
+        const suggestions = Array.isArray(body?.suggestions) ? body.suggestions : []
+        if (!suggestions.length) continue
+
+        const normalizedQuery = searchQuery.toLowerCase().replace(/[^a-z0-9]/g, "")
+        const sameName = suggestions.find((suggestion) =>
+            String(suggestion.name || "").toLowerCase().replace(/[^a-z0-9]/g, "") === normalizedQuery
+        )
+        const suggestion = sameName || suggestions.find((item) => item.type === "city") || suggestions[0]
+        const id = suggestion?.id || suggestion?.airports?.[0]?.id
+        if (id) return { id, name: suggestion.name || searchQuery }
+    }
+
+    return null
 }
 
 const normalizeFlight = (offer, index, currency, searchUrl) => {
