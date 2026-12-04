@@ -451,7 +451,7 @@ const Profile = () => {
       selectedHotel
         ? `Selected stay: ${selectedHotel.name} (${selectedHotel.room}), ${formatTravelPrice(selectedHotel.amount, selectedHotel.currency)} for the stay.`
         : "",
-      includeTransitFallback
+      includeTransitFallback && travelOptions?.transit?.summary
         ? "Preferred transport: train or bus alternatives. Recheck current operator schedules and fares before booking."
         : "",
     ].filter(Boolean);
@@ -502,6 +502,10 @@ const Profile = () => {
               priceType: selectedHotel.priceType,
               address: selectedHotel.address,
               bookingUrl: selectedHotel.bookingUrl,
+            } : null,
+            transit: includeTransitFallback && travelOptions?.transit?.summary ? {
+              summary: travelOptions.transit.summary,
+              sources: travelOptions.transit.sources || [],
             } : null,
           },
         }),
@@ -819,6 +823,7 @@ const Profile = () => {
                       <p className="font-bold uppercase tracking-wide text-emerald-800">Selected travel</p>
                       {travelSelections.flight && <p>Flight: {travelSelections.flight.airline}, {travelSelections.flight.from} to {travelSelections.flight.to} · {formatTravelPrice(travelSelections.flight.amount, travelSelections.flight.currency)}</p>}
                       {travelSelections.hotel && <p>Stay: {travelSelections.hotel.name} · {formatTravelPrice(travelSelections.hotel.amount, travelSelections.hotel.currency)} {travelSelections.hotel.priceType === "nightly rate" ? "per night" : "for the stay"}</p>}
+                      {travelSelections.transit && <p className="whitespace-pre-line">Train/bus: {travelSelections.transit.summary}</p>}
                     </div>
                   )}
                   {(trip.start_date || trip.end_date) && (
@@ -1287,10 +1292,11 @@ const Profile = () => {
                                 <button
                                   type="button"
                                   aria-pressed={includeTransitFallback}
+                                  disabled={!travelOptions.transit.summary}
                                   onClick={() => setIncludeTransitFallback((selected) => !selected)}
-                                  className={`rounded-full px-3 py-1.5 text-xs font-bold ${includeTransitFallback ? "bg-amber-900 text-white" : "bg-white text-amber-900 ring-1 ring-amber-200"}`}
+                                  className={`rounded-full px-3 py-1.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50 ${includeTransitFallback ? "bg-amber-900 text-white" : "bg-white text-amber-900 ring-1 ring-amber-200"}`}
                                 >
-                                  {includeTransitFallback ? "Selected" : "Include in trip"}
+                                  {includeTransitFallback ? "Selected for trip" : "Add options to trip"}
                                 </button>
                               </div>
                               <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">

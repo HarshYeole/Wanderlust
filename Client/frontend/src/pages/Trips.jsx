@@ -10,11 +10,12 @@ const getContent = (description) => { if (description && typeof description === 
 const formatPrice = (amount, currency) => { try { return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(Number(amount)); } catch { return `${currency || ""} ${amount}`; } };
 
 const TripSelections = ({ selections }) => {
-  if (!selections?.flight && !selections?.hotel) return null;
+  if (!selections?.flight && !selections?.hotel && !selections?.transit) return null;
   return <div className="mt-4 space-y-2 rounded-xl bg-emerald-50 p-3 text-xs text-emerald-950">
     <p className="font-bold uppercase tracking-wide text-emerald-800">Selected travel</p>
     {selections.flight && <div><p>Flight: {selections.flight.airline}, {selections.flight.from} to {selections.flight.to} · {formatPrice(selections.flight.amount, selections.flight.currency)}</p>{selections.flight.bookingUrl && <a href={selections.flight.bookingUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block font-semibold text-emerald-800 underline">View flight options</a>}</div>}
     {selections.hotel && <div><p>Stay: {selections.hotel.name} · {formatPrice(selections.hotel.amount, selections.hotel.currency)} {selections.hotel.priceType === "nightly rate" ? "per night" : "for the stay"}</p>{selections.hotel.bookingUrl && <a href={selections.hotel.bookingUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block font-semibold text-emerald-800 underline">View stay provider</a>}</div>}
+    {selections.transit && <div><p className="font-semibold">Train and bus options selected</p><p className="mt-1 whitespace-pre-line">{selections.transit.summary}</p>{selections.transit.sources?.length > 0 && <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">{selections.transit.sources.map((source) => <a key={source.url} href={source.url} target="_blank" rel="noreferrer" className="font-semibold text-emerald-800 underline">{source.title || "View source"}</a>)}</div>}</div>}
   </div>;
 };
 
