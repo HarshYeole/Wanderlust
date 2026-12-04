@@ -21,6 +21,35 @@ const providerMessage = (provider, status) => {
     return `${provider} could not return options right now.`
 }
 
+const resolveFlightLocation = async (query, apiKey) => {
+    const value = query.trim()
+    if (/^[A-Z]{3}$/i.test(value)) return { id: value.toUpperCase(), name: value.toUpperCase() }
+    if (/^\/[mg]\//.test(value)) return { id: value, name: value }
+
+    const url = new URL(SERPAPI_API)
+    url.searchParams.set("engine", "google_flights_autocomplete")
+    url.searchParams.set("api_key", apiKey)
+    url.searchParams.set("q", value)
+    url.searchParams.set("hl", "en")
+    const { response, body } = await requestJson(url)
+    if (!response.ok || body?.error) {
+        throw new Error(body?.error || providerMessage("SerpApi flight location search", response.status))
+    }
+
+    const suggestions = Array.isArray(body?.suggestions) ? body.suggestions : []
+    const normalizedQuery = value.toLowerCase().replace(/[^a-z0-9]/g, "")
+    const sameName = suggestions.find((suggestion) =>
+        String(suggestion.name || "").toLowerCase().replace(/[^a-z0-9]/g, "") === normalizedQuery
+    )
+    const airportPreferred = /airport|\([a-z]{3}\)/i.test(value)
+        ? suggestions.find((suggestion) => suggestion.type === "airport")
+        : null
+    const suggestion = sameName || airportPreferred || suggestions.find((item) => item.type === "city") || suggestions[0]
+    const id = suggestion?.id || suggestion?.airports?.[0]?.id
+    if (!id) return null
+    return { id, name: suggestion.name || value }
+}
+
 const normalizeFlight = (offer, index, currency, searchUrl) => {
     const segments = offer.flights || []
     const first = segments[0]
@@ -53,11 +82,19 @@ const searchFlights = async (input) => {
     if (!apiKey) return { status: "unavailable", message: "Flight search is not configured. Add SERPAPI_API_KEY to the server environment.", offers: [] }
 
     try {
+        const [origin, destination] = await Promise.all([
+            resolveFlightLocation(input.origin, apiKey),
+            resolveFlightLocation(input.destination, apiKey),
+        ])
+        if (!origin || !destination) {
+            return { status: "empty", message: "Could not match one of these places to an airport or city for flight search. Try an airport code such as BOM or LHR.", offers: [] }
+        }
+
         const url = new URL(SERPAPI_API)
         url.searchParams.set("engine", "google_flights")
         url.searchParams.set("api_key", apiKey)
-        url.searchParams.set("departure_id", input.origin)
-        url.searchParams.set("arrival_id", input.destination)
+        url.searchParams.set("departure_id", origin.id)
+        url.searchParams.set("arrival_id", destination.id)
         url.searchParams.set("outbound_date", input.startDate)
         url.searchParams.set("return_date", input.endDate)
         url.searchParams.set("type", "1")
@@ -65,7 +102,7 @@ const searchFlights = async (input) => {
         url.searchParams.set("currency", input.currency)
         url.searchParams.set("hl", "en")
         const { response, body } = await requestJson(url, {}, 60000)
-        if (!response.ok || body?.error) return { status: "unavailable", message: providerMessage("SerpApi flight search", response.status), offers: [] }
+        if (!response.ok || body?.error) return { status: "unavailable", message: body?.error || providerMessage("SerpApi flight search", response.status), offers: [] }
 
         const offers = [...(body?.best_flights || []), ...(body?.other_flights || [])]
         const normalized = offers
@@ -77,7 +114,7 @@ const searchFlights = async (input) => {
         return {
             status: normalized.length ? "ready" : "empty",
             message: normalized.length ? "Flight options sorted by displayed fare. Confirm the final price with the booking provider." : "No flight offers were returned for these dates and route.",
-            route: { origin: input.origin, destination: input.destination },
+            route: { origin: origin.name, originCode: origin.id, destination: destination.name, destinationCode: destination.id },
             offers: normalized,
         }
     } catch (error) {
