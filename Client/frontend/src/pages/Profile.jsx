@@ -1286,7 +1286,7 @@ const Profile = () => {
                               })}
                             </div>
                           )}
-                          {travelOptions.flights?.status === "empty" && travelOptions.transit && (
+                          {travelOptions.flights?.status !== "ready" && travelOptions.transit && (
                             <div className="mt-4 rounded-xl bg-amber-50 p-4">
                               <div className="flex items-center justify-between gap-3">
                                 <p className="text-sm font-bold text-amber-950">Train and bus alternatives</p>

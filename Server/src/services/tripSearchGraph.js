@@ -271,7 +271,7 @@ const graph = new StateGraph(SearchGraphState)
     }))
     .addEdge(START, "flightSearch")
     .addEdge(START, "hotelSearch")
-    .addConditionalEdges("flightSearch", (state) => state.flights?.status === "empty" ? "transitFallback" : "flightComplete", {
+    .addConditionalEdges("flightSearch", (state) => state.flights?.status !== "ready" ? "transitFallback" : "flightComplete", {
         transitFallback: "transitFallback",
         flightComplete: "flightComplete",
     })
