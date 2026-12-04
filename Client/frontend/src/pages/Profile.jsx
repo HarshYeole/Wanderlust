@@ -39,6 +39,29 @@ const isCompleted = (trip) => {
   );
 };
 
+const getDefaultGuestNationality = () => {
+  try {
+    return new Intl.Locale(navigator.language).region || "US";
+  } catch {
+    return "US";
+  }
+};
+
+const getDefaultCurrency = () => {
+  const region = getDefaultGuestNationality();
+  return ({ IN: "INR", GB: "GBP", JP: "JPY", CA: "CAD", AU: "AUD", CH: "CHF" })[region]
+    || (["AT", "BE", "CY", "DE", "ES", "FI", "FR", "GR", "IE", "IT", "LU", "NL", "PT"].includes(region) ? "EUR" : "USD");
+};
+
+const formatTravelPrice = (amount, currency) => {
+  if (!Number.isFinite(Number(amount))) return "Price unavailable";
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(Number(amount));
+  } catch {
+    return `${currency} ${Number(amount).toFixed(2)}`;
+  }
+};
+
 const getTripDescription = (description) => {
   if (!description) return "";
   if (typeof description === "object") {
@@ -88,8 +111,14 @@ const Profile = () => {
   const [isCreatingTrip, setIsCreatingTrip] = useState(false);
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
   const [aiPlan, setAiPlan] = useState(null);
+  const [isSearchingOptions, setIsSearchingOptions] = useState(false);
+  const [travelOptions, setTravelOptions] = useState(null);
+  const [selectedFlightId, setSelectedFlightId] = useState(null);
+  const [selectedHotelId, setSelectedHotelId] = useState(null);
+  const [includeTransitFallback, setIncludeTransitFallback] = useState(false);
   const [tripForm, setTripForm] = useState({
     destination: "",
+    origin: "",
     days: "",
     start_date: "",
     end_date: "",
@@ -97,6 +126,8 @@ const Profile = () => {
     description: "",
     itinerary: "",
     travelStyle: "balanced",
+    travelers: "1",
+    currency: getDefaultCurrency(),
   });
 
   useEffect(() => {
@@ -235,17 +266,27 @@ const Profile = () => {
   };
   const updateTripField = (field) => (event) => {
     setAiPlan(null);
+    setTravelOptions(null);
     setTripForm({ ...tripForm, [field]: event.target.value });
+  };
+  const updateSearchField = (field) => (event) => {
+    setTravelOptions(null);
+    setSelectedFlightId(null);
+    setSelectedHotelId(null);
+    setIncludeTransitFallback(false);
+    setTripForm((current) => ({ ...current, [field]: event.target.value }));
   };
   const updateDestinationSearch = (event) => {
     const value = event.target.value;
     setAiPlan(null);
+    setTravelOptions(null);
     setSelectedDestination(null);
     setTripForm((current) => ({ ...current, destination: value }));
   };
 
   const updateTripDates = (field, value) => {
     setAiPlan(null);
+    setTravelOptions(null);
     const nextTrip = { ...tripForm, [field]: value };
     if (nextTrip.start_date && nextTrip.end_date) {
       const days = Math.max(
@@ -288,6 +329,7 @@ const Profile = () => {
       setAiPlan(null);
       setTripForm({
         destination: "",
+        origin: "",
         days: "",
         start_date: "",
         end_date: "",
@@ -295,6 +337,8 @@ const Profile = () => {
         description: "",
         itinerary: "",
         travelStyle: "balanced",
+        travelers: "1",
+        currency: getDefaultCurrency(),
       });
       setSelectedDestination(null);
       setPlaceSuggestions([]);
@@ -338,6 +382,10 @@ const Profile = () => {
         travelStyle: tripForm.travelStyle,
       });
       setAiPlan(data.data);
+      setTravelOptions(null);
+      setSelectedFlightId(null);
+      setSelectedHotelId(null);
+      setIncludeTransitFallback(false);
       setTripForm((current) => ({
         ...current,
         destination: data.data.destination,
@@ -362,8 +410,52 @@ const Profile = () => {
     }
   };
 
+  const searchTravelAndStayOptions = async () => {
+    if (!aiPlan?.destination) return toast.error("Generate a trip suggestion first.");
+    if (!tripForm.origin.trim()) return toast.error("Enter your starting city or airport.");
+    if (!tripForm.start_date || !tripForm.end_date || tripForm.end_date <= tripForm.start_date) {
+      return toast.error("Choose a start date and a later end date first.");
+    }
+
+    setIsSearchingOptions(true);
+    setTravelOptions(null);
+    setSelectedFlightId(null);
+    setSelectedHotelId(null);
+    setIncludeTransitFallback(false);
+    try {
+      const { data } = await api.post("/trips/searchOptions", {
+        origin: tripForm.origin.trim(),
+        destination: aiPlan.destination,
+        start_date: tripForm.start_date,
+        end_date: tripForm.end_date,
+        travelers: Number(tripForm.travelers || 1),
+        currency: tripForm.currency,
+      });
+      setTravelOptions(data.data);
+      toast.success("Travel and stay options are ready");
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Unable to search travel and stay options");
+    } finally {
+      setIsSearchingOptions(false);
+    }
+  };
+
   const saveAiPlan = async () => {
     if (!aiPlan) return;
+
+    const selectedFlight = travelOptions?.flights?.offers?.find((offer) => offer.id === selectedFlightId);
+    const selectedHotel = travelOptions?.hotels?.hotels?.find((hotel) => hotel.id === selectedHotelId);
+    const selectedDetails = [
+      selectedFlight
+        ? `Selected flight: ${selectedFlight.airline}, ${selectedFlight.from} to ${selectedFlight.to}, ${formatTravelPrice(selectedFlight.amount, selectedFlight.currency)}.`
+        : "",
+      selectedHotel
+        ? `Selected stay: ${selectedHotel.name} (${selectedHotel.room}), ${formatTravelPrice(selectedHotel.amount, selectedHotel.currency)} for the stay.`
+        : "",
+      includeTransitFallback
+        ? "Preferred transport: train or bus alternatives. Recheck current operator schedules and fares before booking."
+        : "",
+    ].filter(Boolean);
 
     const notes = [
       aiPlan.overview,
@@ -379,6 +471,7 @@ const Profile = () => {
       tripForm.description.trim()
         ? `Your preferences: ${tripForm.description.trim()}`
         : "",
+      selectedDetails.length ? `Your travel and stay selections:\n${selectedDetails.join("\n")}` : "",
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -402,6 +495,7 @@ const Profile = () => {
       setAiPlan(null);
       setTripForm({
         destination: "",
+        origin: "",
         days: "",
         start_date: "",
         end_date: "",
@@ -409,6 +503,8 @@ const Profile = () => {
         description: "",
         itinerary: "",
         travelStyle: "balanced",
+        travelers: "1",
+        currency: getDefaultCurrency(),
       });
       setSelectedDestination(null);
       setPlaceSuggestions([]);
@@ -821,7 +917,7 @@ const Profile = () => {
         <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/50 p-4">
           <form
             onSubmit={createTrip}
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8"
+            className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8"
           >
             <div className="flex items-start justify-between">
               <div>
@@ -882,6 +978,22 @@ const Profile = () => {
                 )}
                 <p className="mt-2 text-xs text-slate-500">Powered by Open-Meteo Geocoding and GeoNames. You can also use a place not listed in suggestions.</p>
               </label>
+              <label className="block">
+                <span className="mb-2 block text-sm font-bold text-slate-700">
+                  Starting city or airport
+                </span>
+                <input
+                  type="text"
+                  value={tripForm.origin}
+                  onChange={updateSearchField("origin")}
+                  autoComplete="off"
+                  placeholder="For example, Mumbai or BOM"
+                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-600"
+                />
+                <span className="mt-2 block text-xs text-slate-500">
+                  We’ll match city names and airport codes for flight search.
+                </span>
+              </label>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block">
                   <span className="mb-2 block text-sm font-bold text-slate-700">
@@ -909,6 +1021,36 @@ const Profile = () => {
                     }
                     className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-600"
                   />
+                </label>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <label className="block">
+                  <span className="mb-2 block text-sm font-bold text-slate-700">
+                    Adult travelers
+                  </span>
+                  <select
+                    value={tripForm.travelers}
+                    onChange={updateSearchField("travelers")}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-600"
+                  >
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((count) => (
+                      <option key={count} value={count}>{count}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-bold text-slate-700">
+                    Price currency
+                  </span>
+                  <select
+                    value={tripForm.currency}
+                    onChange={updateSearchField("currency")}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-600"
+                  >
+                    {["INR", "USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF"].map((currency) => (
+                      <option key={currency} value={currency}>{currency}</option>
+                    ))}
+                  </select>
                 </label>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -975,9 +1117,7 @@ const Profile = () => {
                 {isGeneratingPlan ? "Creating your suggestion..." : "Suggest a trip with AI"}
               </button>
               <p className="text-xs leading-5 text-slate-500">
-                Your trip preferences are sent to OpenAI to generate suggestions.
-                AI recommendations are a starting point; verify current prices,
-                opening hours, transport, and local travel guidance before booking.
+                Your trip preferences are sent to Google Gemini for suggestions. Flight and stay searches send your route and dates to SerpApi; train and bus web search runs only if no flight offers are found. AI recommendations are a starting point, and provider prices or availability can change before booking.
               </p>
               {aiPlan && (
                 <section className="rounded-2xl border border-violet-200 bg-violet-50 p-5">
@@ -1039,6 +1179,168 @@ const Profile = () => {
                       {aiPlan.budgetGuidance}
                     </p>
                   )}
+                  <section className="mt-5 border-t border-violet-200 pt-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-[.16em] text-emerald-800">
+                          Travel and stays
+                        </p>
+                        <h4 className="mt-1 font-display text-2xl text-slate-900">
+                          Compare options separately
+                        </h4>
+                        <p className="mt-1 text-sm leading-5 text-slate-600">
+                          Pick a flight and a stay independently. If no flight is found, we’ll search for train and bus alternatives.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={searchTravelAndStayOptions}
+                        disabled={isSearchingOptions || isGeneratingPlan || isCreatingTrip}
+                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-emerald-800 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-70"
+                      >
+                        <Plane size={16} />
+                        {isSearchingOptions ? "Searching options..." : "Find flights and stays"}
+                      </button>
+                    </div>
+                    <p className="mt-3 text-xs leading-5 text-slate-500">
+                      Live searches send your route and dates to SerpApi. If no flights are available, the route and dates are searched with Gemini web search for train and bus alternatives. Verify prices and availability before booking.
+                    </p>
+
+                    {isSearchingOptions && (
+                      <p role="status" className="mt-4 rounded-xl bg-white px-4 py-3 text-sm text-slate-600">
+                        Searching flights and stays in parallel...
+                      </p>
+                    )}
+
+                    {travelOptions && (
+                      <div className="mt-5 grid gap-5 lg:grid-cols-2">
+                        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+                          <div className="flex items-center gap-2">
+                            <Plane size={17} className="text-emerald-700" />
+                            <h5 className="font-bold text-slate-900">Flight options</h5>
+                          </div>
+                          <p className="mt-2 text-xs leading-5 text-slate-500">{travelOptions.flights?.message}</p>
+                          {travelOptions.flights?.offers?.length > 0 && (
+                            <div className="mt-3 space-y-3">
+                              {travelOptions.flights.offers.map((offer, index) => {
+                                const selected = selectedFlightId === offer.id;
+                                return (
+                                  <div key={`flight-option-${offer.id}`}>
+                                  <button
+                                    type="button"
+                                    aria-pressed={selected}
+                                    onClick={() => setSelectedFlightId(selected ? null : offer.id)}
+                                    className={`w-full rounded-xl border p-4 text-left transition ${selected ? "border-emerald-700 bg-emerald-50 ring-2 ring-emerald-700/15" : "border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/50"}`}
+                                  >
+                                    <div className="flex items-start justify-between gap-3">
+                                      <div>
+                                        {index === 0 && <span className="mb-2 inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-amber-900">Cheapest found</span>}
+                                        <p className="font-bold text-slate-900">{offer.airline}</p>
+                                        <p className="mt-1 text-xs text-slate-500">{(offer.legs || [{ from: offer.from, to: offer.to }]).map((leg) => `${leg.from} → ${leg.to}`).join(" · ")}{offer.stops === 0 ? " · direct" : ` · ${offer.stops} stop${offer.stops === 1 ? "" : "s"}`}</p>
+                                      </div>
+                                      <p className="shrink-0 text-right text-lg font-bold text-emerald-900">{formatTravelPrice(offer.amount, offer.currency)}</p>
+                                    </div>
+                                    <p className="mt-3 text-xs leading-5 text-slate-600">
+                                      {(offer.legs || [{ departure: offer.departure, arrival: offer.arrival }]).map((leg) => `${leg.departure ? new Date(leg.departure).toLocaleString() : "Time unavailable"}${leg.arrival ? ` – ${new Date(leg.arrival).toLocaleString()}` : ""}`).join(" · ")}
+                                      {offer.duration ? ` · ${offer.duration}` : ""}
+                                    </p>
+                                    <p className="mt-1 text-xs text-slate-500">{offer.baggage} · Select to add to your trip</p>
+                                  </button>
+                                  {offer.bookingUrl && <a href={offer.bookingUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex text-xs font-semibold text-emerald-800 underline">View current options on Google Flights</a>}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                          {travelOptions.flights?.status === "empty" && travelOptions.transit && (
+                            <div className="mt-4 rounded-xl bg-amber-50 p-4">
+                              <div className="flex items-center justify-between gap-3">
+                                <p className="text-sm font-bold text-amber-950">Train and bus alternatives</p>
+                                <button
+                                  type="button"
+                                  aria-pressed={includeTransitFallback}
+                                  onClick={() => setIncludeTransitFallback((selected) => !selected)}
+                                  className={`rounded-full px-3 py-1.5 text-xs font-bold ${includeTransitFallback ? "bg-amber-900 text-white" : "bg-white text-amber-900 ring-1 ring-amber-200"}`}
+                                >
+                                  {includeTransitFallback ? "Selected" : "Include in trip"}
+                                </button>
+                              </div>
+                              <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">
+                                {travelOptions.transit.summary || travelOptions.transit.message}
+                              </p>
+                              {travelOptions.transit.sources?.length > 0 && (
+                                <div className="mt-3 border-t border-amber-200 pt-3">
+                                  <p className="text-xs font-bold text-amber-950">Search sources</p>
+                                  <ul className="mt-1 space-y-1">
+                                    {travelOptions.transit.sources.map((source) => (
+                                      <li key={source.url}>
+                                        <a href={source.url} target="_blank" rel="noreferrer" className="break-all text-xs text-emerald-800 underline hover:text-emerald-950">{source.title}</a>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                              {travelOptions.transit.suggestions?.length > 0 && (
+                                <div className="mt-3 border-t border-amber-200 pt-3">
+                                  {travelOptions.transit.suggestions.map((suggestion, index) => (
+                                    <iframe
+                                      key={`search-suggestions-${index}`}
+                                      title={`Google Search suggestions ${index + 1}`}
+                                      srcDoc={suggestion}
+                                      sandbox="allow-scripts allow-popups"
+                                      className="min-h-12 w-full border-0"
+                                    />
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+                          <div className="flex items-center gap-2">
+                            <MapPin size={17} className="text-emerald-700" />
+                            <h5 className="font-bold text-slate-900">Stay options</h5>
+                          </div>
+                          <p className="mt-2 text-xs leading-5 text-slate-500">{travelOptions.hotels?.message}</p>
+                          {travelOptions.hotels?.hotels?.length > 0 && (
+                            <div className="mt-3 space-y-3">
+                              {travelOptions.hotels.hotels.map((hotel, index) => {
+                                const selected = selectedHotelId === hotel.id;
+                                return (
+                                  <div key={`hotel-option-${hotel.id}`}>
+                                  <button
+                                    type="button"
+                                    aria-pressed={selected}
+                                    onClick={() => setSelectedHotelId(selected ? null : hotel.id)}
+                                    className={`w-full rounded-xl border p-4 text-left transition ${selected ? "border-emerald-700 bg-emerald-50 ring-2 ring-emerald-700/15" : "border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/50"}`}
+                                  >
+                                    <div className="flex items-start justify-between gap-3">
+                                      <div>
+                                        {index === 0 && <span className="mb-2 inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-amber-900">Cheapest found</span>}
+                                        <p className="font-bold text-slate-900">{hotel.name}</p>
+                                        <p className="mt-1 text-xs text-slate-500">{hotel.room}{hotel.rating ? ` · ${hotel.rating} rating` : ""}</p>
+                                      </div>
+                                      <p className="shrink-0 text-right text-lg font-bold text-emerald-900">{formatTravelPrice(hotel.amount, hotel.currency)}</p>
+                                    </div>
+                                    {hotel.address && <p className="mt-3 text-xs text-slate-600">{hotel.address}</p>}
+                                    <p className="mt-1 text-xs text-slate-500">{hotel.priceType === "nightly rate" ? "Nightly rate" : "Total stay price"} · {hotel.cancellation} · Select to add to your trip</p>
+                                  </button>
+                                  {hotel.bookingUrl && <a href={hotel.bookingUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex text-xs font-semibold text-emerald-800 underline">View booking provider</a>}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {travelOptions?.checkedAt && (
+                      <p className="mt-3 text-right text-[11px] text-slate-400">
+                        Prices checked {new Date(travelOptions.checkedAt).toLocaleString()}; availability and fares can change.
+                      </p>
+                    )}
+                  </section>
                   <button
                     type="button"
                     onClick={saveAiPlan}

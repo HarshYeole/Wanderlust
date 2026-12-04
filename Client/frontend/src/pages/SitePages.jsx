@@ -110,7 +110,7 @@ export const PrivacyPolicy = () => (
         title: "How information is used",
         paragraphs: [
           "We use account and travel information to operate the site, authenticate you, save and display your plans, support collaboration features, respond to requests, and maintain the security and reliability of the service.",
-          "If you use the AI trip planner, the destination and trip preferences you submit are sent to OpenAI through our server to generate recommendations. Do not include sensitive personal information in those preferences. OpenAI's privacy terms apply to information it processes.",
+          "If you use the AI trip planner, the destination and trip preferences you submit are sent to Google Gemini through our server to generate recommendations. If you search for flight and stay options, your origin, destination, dates, traveler count, and price currency are sent to SerpApi for Google Flights and Google Hotels searches. If no flight offers are found, your route and dates are also sent to Gemini with Google Search enabled to look for train and bus alternatives. Do not include sensitive personal information in trip preferences. Google's and the travel providers' privacy terms apply to information they process.",
           "Wanderlust does not sell your account information. Information may be processed by service providers that help operate the site, such as providers used for hosting, data storage, or image handling. Those providers may process information only as needed to provide their services.",
         ],
       },
