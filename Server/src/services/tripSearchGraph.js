@@ -1,7 +1,6 @@
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph"
 
 const SERPAPI_API = "https://serpapi.com/search.json"
-const GEMINI_INTERACTIONS_API = "https://generativelanguage.googleapis.com/v1beta/interactions"
 
 const requestJson = async (url, options = {}, timeoutMs = 25000) => {
     const controller = new AbortController()
@@ -257,70 +256,29 @@ const searchHotels = async (input) => {
 }
 
 const searchTransit = async (input) => {
-    const apiKey = process.env.GEMINI_API_KEY
-    if (!apiKey) return {
-        status: "unavailable",
-        message: "No flights were found. Add GEMINI_API_KEY to enable the train and bus web-search fallback.",
+    const route = `${input.origin} to ${input.destination}`
+    const date = input.startDate
+    const queries = [
+        { mode: "Train", query: `${route} train schedule ${date} India` },
+        { mode: "Bus", query: `${route} bus timings fares ${date} India` },
+    ]
+    const sources = queries.map(({ mode, query }) => {
+        const url = new URL("https://www.google.com/search")
+        url.searchParams.set("q", query)
+        url.searchParams.set("hl", "en")
+        url.searchParams.set("gl", "in")
+        return { title: `Search ${mode.toLowerCase()} options on Google`, url: url.toString() }
+    })
+    const options = queries.map(({ mode }) => `${mode} search for ${route} on ${date} — open the Google search link below to check current services and fares.`)
+    return {
+        status: "ready",
+        message: "Open a search link to check current train or bus services. Schedules, fares, and availability have not been verified by Wanderlust.",
         summary: "",
-        sources: [],
-    }
-
-    const model = process.env.GEMINI_TRANSIT_MODEL || "gemini-4-hydrogen"
-    const prompt = `Search the web for real one-way train and bus travel options for this trip: origin ${input.origin}; destination ${input.destination}; depart ${input.startDate}; travelers ${input.travelers}. Find up to five useful options, prioritizing the lowest published fare when a fare is shown. Do not invent operators, routes, schedules, durations, prices, or availability. If you cannot verify a price or date-specific service, say so clearly. Summarize each option as a short bullet with mode, operator, route, timing or duration when available, and fare/currency when available. Include source URLs in the answer where possible. If you find no credible results, say that no verified train or bus options were found.`
-
-    try {
-        const { response, body } = await requestJson(GEMINI_INTERACTIONS_API, {
-            method: "POST",
-            headers: {
-                "x-goog-api-key": apiKey,
-                "Api-Revision": "2026-05-20",
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-                model,
-                input: `${prompt}\n\nYou are a travel research assistant. Use Google Search for current transport information. Clearly distinguish verified facts from missing details. Never make up live schedules or fares.`,
-                tools: [{ type: "google_search" }],
-            }),
-        }, 35000)
-        if (!response.ok) return { status: "unavailable", message: providerMessage("Gemini web search", response.status), summary: "", sources: [] }
-
-        const outputBlocks = (body?.steps || [])
-            .filter((step) => step.type === "model_output")
-            .flatMap((step) => step.content || [])
-            .filter((block) => block.type === "text")
-        const summary = outputBlocks.map((block) => block.text).filter(Boolean).join("\n")
-        const annotations = outputBlocks.flatMap((block) => block.annotations || [])
-        const sources = annotations.filter((annotation) => annotation.type === "url_citation").map((annotation) => ({
-            title: annotation.title || annotation.url || "Source",
-            url: annotation.url || "",
-        })).filter((source) => source.url).filter((source, index, all) => all.findIndex((candidateSource) => candidateSource.url === source.url) === index).slice(0, 8)
-        const suggestions = (body?.steps || [])
-            .filter((step) => step.type === "google_search_result")
-            .flatMap((step) => step.result || [])
-            .map((result) => result.search_suggestions)
-            .filter((suggestion) => typeof suggestion === "string" && suggestion.trim())
-            .slice(0, 5)
-        const bulletOptions = summary.split(/\r?\n/)
-            .filter((line) => /^\s*(?:[-*•]|\d+[.)])\s+/.test(line))
-            .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").replace(/^\*\*(.*?)\*\*:?\s*/, "$1: ").trim())
-            .filter(Boolean)
-            .slice(0, 8)
-        const lineOptions = summary.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^(train|bus)\b/i.test(line)).slice(0, 8)
-        const options = bulletOptions.length ? bulletOptions : (lineOptions.length ? lineOptions : (summary ? [summary] : []))
-
-        return {
-            status: summary ? "ready" : "empty",
-            message: summary ? "Train and bus alternatives found with web search. Confirm prices and schedules with the operator." : "No verified train or bus options were found.",
-            summary,
-            options,
-            sources,
-            suggestions,
-        }
-    } catch (error) {
-        return { status: "unavailable", message: error.name === "AbortError" ? "Train and bus web search timed out. Try again." : "Train and bus web search is unavailable right now.", summary: "", sources: [] }
+        options,
+        sources,
+        suggestions: [],
     }
 }
-
 const SearchGraphState = Annotation.Root({
     input: Annotation(),
     flights: Annotation(),

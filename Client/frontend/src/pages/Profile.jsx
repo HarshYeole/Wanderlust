@@ -452,7 +452,7 @@ const Profile = () => {
         ? `Selected stay: ${selectedHotel.name} (${selectedHotel.room}), ${formatTravelPrice(selectedHotel.amount, selectedHotel.currency)} for the stay.`
         : "",
       selectedTransitOptions.length
-        ? `Selected train/bus options: ${selectedTransitOptions.join("; ")}. Recheck current operator schedules and fares before booking.`
+        ? `Saved train/bus searches: ${selectedTransitOptions.join("; ")}. Open the saved Google links to check current services and fares.`
         : "",
     ].filter(Boolean);
 
@@ -1237,7 +1237,7 @@ const Profile = () => {
                       </button>
                     </div>
                     <p className="mt-3 text-xs leading-5 text-slate-500">
-                      Live searches send your route and dates to SerpApi. If no flights are available, the route and dates are searched with Gemini web search for train and bus alternatives. Verify prices and availability before booking.
+                      Live flight and hotel searches use SerpApi. If no flights are found, use the Google train and bus search links to check services for your route and date. Verify schedules, prices, and availability with the provider.
                     </p>
 
                     {isSearchingOptions && (
@@ -1289,9 +1289,9 @@ const Profile = () => {
                           {travelOptions.flights?.status !== "ready" && travelOptions.transit && (
                             <div className="mt-4 rounded-xl bg-amber-50 p-4">
                               <div className="flex items-center justify-between gap-3">
-                                <p className="text-sm font-bold text-amber-950">Train and bus alternatives</p>
+                                <p className="text-sm font-bold text-amber-950">Train and bus search links</p>
                               </div>
-                              <p className="mt-2 text-xs leading-5 text-slate-600">Select one or more options to save with this trip.</p>
+                              <p className="mt-2 text-xs leading-5 text-slate-600">These Google links need no API key. Open them to check current services and fares, then save the searches with your trip.</p>
                               {travelOptions.transit.options?.length > 0 ? (
                                 <div className="mt-3 space-y-2">
                                   {travelOptions.transit.options.map((option, index) => {
@@ -1304,7 +1304,7 @@ const Profile = () => {
                                         onClick={() => setSelectedTransitOptions((current) => selected ? current.filter((item) => item !== option) : [...current, option])}
                                         className={`w-full rounded-xl border p-3 text-left text-sm leading-6 transition ${selected ? "border-amber-800 bg-amber-100 ring-2 ring-amber-800/10" : "border-amber-200 bg-white hover:bg-amber-50"}`}
                                       >
-                                        <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-amber-900">{selected ? "Selected for trip" : "Select this option"}</span>
+                                        <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-amber-900">{selected ? "Saved with trip" : "Save this search"}</span>
                                         {option}
                                       </button>
                                     );
