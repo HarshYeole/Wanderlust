@@ -170,13 +170,14 @@ const searchHotels = async (input) => {
         url.searchParams.set("hl", "en")
         url.searchParams.set("sort_by", "3")
         url.searchParams.set("gl", "in")
+        url.searchParams.set("geo_search", "true")
         const { response, body } = await requestJson(url, {}, 30000)
         if (!response.ok || body?.error) return { status: "unavailable", message: providerMessage("SerpApi hotel search", response.status), hotels: [] }
 
         const properties = Array.isArray(body?.properties) ? body.properties : []
         const nights = stayNights(input.startDate, input.endDate)
         const responseCurrency = body?.search_parameters?.currency || input.currency
-        const hotels = properties.map((property, index) => {
+        const normalizedHotels = properties.map((property, index) => {
             const total = positiveRate(
                 property.total_rate?.extracted_after_taxes_fees,
                 property.total_rate?.extracted_lowest,
@@ -203,10 +204,19 @@ const searchHotels = async (input) => {
                 priceType: total ? "total stay" : "estimated total",
                 bookingUrl: property.prices?.[0]?.link || property.link || "",
             }
-        }).filter(Boolean).sort((left, right) => left.amount - right.amount).slice(0, 10)
+        }).filter(Boolean)
+        // Extremely low INR per-night quotes are commonly incomplete or stale provider rates.
+        // Don't rank them as valid accommodation prices without a bookable quote to support them.
+        const hotels = normalizedHotels
+            .filter((hotel) => hotel.currency !== "INR" || hotel.amount / nights >= 100)
+            .sort((left, right) => left.amount - right.amount)
+            .slice(0, 10)
+        const filteredSuspiciousRates = normalizedHotels.length - hotels.length
         return {
             status: hotels.length ? "ready" : "empty",
-            message: hotels.length ? "Accommodation options sorted by displayed stay price. Confirm the final rate and terms with the booking provider." : "No priced stays were returned for these dates.",
+            message: hotels.length
+                ? `Accommodation options sorted by stay price${filteredSuspiciousRates ? `; ${filteredSuspiciousRates} implausibly low rate${filteredSuspiciousRates === 1 ? " was" : "s were"} hidden` : ""}. Confirm the final rate and terms with the booking provider.`
+                : (filteredSuspiciousRates ? "Only implausibly low accommodation rates were returned. Try another destination or dates." : "No priced stays were returned for these dates."),
             hotels,
         }
     } catch (error) {
