@@ -62,22 +62,21 @@ const formatTravelPrice = (amount, currency) => {
   }
 };
 
-const getTripDescription = (description) => {
-  if (!description) return "";
-  if (typeof description === "object") {
-    return description.notes || description.itinerary || "";
-  }
-
+const getTripContent = (description) => {
+  if (!description) return {};
+  if (typeof description === "object") return description;
   try {
     const parsed = JSON.parse(description);
-    if (parsed && typeof parsed === "object") {
-      return parsed.notes || parsed.itinerary || "";
-    }
+    return parsed && typeof parsed === "object" ? parsed : { notes: description };
   } catch {
     // Older trips store their description as plain text.
   }
+  return { notes: description };
+};
 
-  return description;
+const getTripDescription = (description) => {
+  const content = getTripContent(description);
+  return content.notes || content.itinerary || "";
 };
 
 const Profile = () => {
@@ -484,6 +483,27 @@ const Profile = () => {
           notes,
           itinerary: tripForm.itinerary.trim(),
           source: "ai",
+          travelSelections: {
+            flight: selectedFlight ? {
+              airline: selectedFlight.airline,
+              from: selectedFlight.from,
+              to: selectedFlight.to,
+              amount: selectedFlight.amount,
+              currency: selectedFlight.currency,
+              departure: selectedFlight.departure,
+              arrival: selectedFlight.arrival,
+              bookingUrl: selectedFlight.bookingUrl,
+            } : null,
+            hotel: selectedHotel ? {
+              name: selectedHotel.name,
+              room: selectedHotel.room,
+              amount: selectedHotel.amount,
+              currency: selectedHotel.currency,
+              priceType: selectedHotel.priceType,
+              address: selectedHotel.address,
+              bookingUrl: selectedHotel.bookingUrl,
+            } : null,
+          },
         }),
         start_date: tripForm.start_date || null,
         end_date: tripForm.end_date || null,
@@ -772,6 +792,7 @@ const Profile = () => {
               } catch {
                 isAiSuggested = false;
               }
+              const travelSelections = getTripContent(trip.description).travelSelections;
               return (
                 <article
                   key={trip.id}
@@ -793,6 +814,13 @@ const Profile = () => {
                   <p className="mt-2 line-clamp-3 text-sm leading-6 text-slate-500">
                     {getTripDescription(trip.description) || "No notes added yet."}
                   </p>
+                  {(travelSelections?.flight || travelSelections?.hotel) && (
+                    <div className="mt-4 space-y-2 rounded-xl bg-emerald-50 p-3 text-xs text-emerald-950">
+                      <p className="font-bold uppercase tracking-wide text-emerald-800">Selected travel</p>
+                      {travelSelections.flight && <p>Flight: {travelSelections.flight.airline}, {travelSelections.flight.from} to {travelSelections.flight.to} · {formatTravelPrice(travelSelections.flight.amount, travelSelections.flight.currency)}</p>}
+                      {travelSelections.hotel && <p>Stay: {travelSelections.hotel.name} · {formatTravelPrice(travelSelections.hotel.amount, travelSelections.hotel.currency)} {travelSelections.hotel.priceType === "nightly rate" ? "per night" : "for the stay"}</p>}
+                    </div>
+                  )}
                   {(trip.start_date || trip.end_date) && (
                     <p className="mt-4 flex items-center gap-2 text-xs text-slate-500">
                       <CalendarDays size={14} className="text-emerald-700" />
