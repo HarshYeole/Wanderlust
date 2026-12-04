@@ -39,13 +39,13 @@ const stayNights = (checkIn, checkOut) => {
 
 const resolveFlightLocation = async (query, apiKey) => {
     const value = query.trim()
-    if (/^[A-Z]{3}$/i.test(value)) return { id: value.toUpperCase(), name: value.toUpperCase() }
-    if (/^\/[mg]\//.test(value)) return { id: value, name: value }
+    if (/^[A-Z]{3}$/i.test(value)) return { id: value.toUpperCase(), ids: [value.toUpperCase()], name: value.toUpperCase() }
+    if (/^\/[mg]\//.test(value)) return { id: value, ids: [value], name: value }
 
     const embeddedAirportCode = value.match(/\(([A-Z]{3})\)|\b([A-Z]{3})\s+airport\b/i)
     if (embeddedAirportCode) {
         const code = (embeddedAirportCode[1] || embeddedAirportCode[2]).toUpperCase()
-        return { id: code, name: value }
+        return { id: code, ids: [code], name: value }
     }
 
     const queries = [...new Set([
@@ -60,6 +60,8 @@ const resolveFlightLocation = async (query, apiKey) => {
         url.searchParams.set("api_key", apiKey)
         url.searchParams.set("q", searchQuery)
         url.searchParams.set("hl", "en")
+        url.searchParams.set("gl", "in")
+        url.searchParams.set("exclude_regions", "true")
         const { response, body } = await requestJson(url)
         const noMatches = /hasn't returned any results|no results/i.test(body?.error || "")
         if (!response.ok && !noMatches) {
@@ -76,7 +78,10 @@ const resolveFlightLocation = async (query, apiKey) => {
         )
         const suggestion = sameName || suggestions.find((item) => item.type === "city") || suggestions[0]
         const id = suggestion?.id || suggestion?.airports?.[0]?.id
-        if (id) return { id, name: suggestion.name || searchQuery }
+        if (id) {
+            const airportIds = (suggestion.airports || []).map((airport) => airport.id).filter(Boolean)
+            return { id, ids: [...new Set([id, ...airportIds])], name: suggestion.name || searchQuery }
+        }
     }
 
     return null
@@ -122,30 +127,57 @@ const searchFlights = async (input) => {
             return { status: "empty", message: "Could not match one of these places to an airport or city for flight search. Try an airport code such as BOM or LHR.", offers: [] }
         }
 
-        const url = new URL(SERPAPI_API)
-        url.searchParams.set("engine", "google_flights")
-        url.searchParams.set("api_key", apiKey)
-        url.searchParams.set("departure_id", origin.id)
-        url.searchParams.set("arrival_id", destination.id)
-        url.searchParams.set("outbound_date", input.startDate)
-        url.searchParams.set("type", "2")
-        url.searchParams.set("adults", String(input.travelers))
-        url.searchParams.set("currency", input.currency)
-        url.searchParams.set("hl", "en")
-        const { response, body } = await requestJson(url, {}, 60000)
-        if (!response.ok || body?.error) return { status: "unavailable", message: body?.error || providerMessage("SerpApi flight search", response.status), offers: [] }
-
-        const offers = [...(body?.best_flights || []), ...(body?.other_flights || [])]
-        const normalized = offers
-            .map((offer, index) => normalizeFlight(offer, index, input.currency, body.google_flights_url))
-            .filter((offer) => Number.isFinite(offer.amount))
-            .sort((left, right) => left.amount - right.amount)
-            .slice(0, 8)
+        const routes = [[origin.id, destination.id]]
+        for (const originId of origin.ids || [origin.id]) {
+            for (const destinationId of destination.ids || [destination.id]) {
+                if (originId !== origin.id || destinationId !== destination.id) routes.push([originId, destinationId])
+            }
+        }
+        let body
+        let lastProviderError = ""
+        let responseStatus = 200
+        let searchedRoute = [origin.id, destination.id]
+        let normalized = []
+        for (const [departureId, arrivalId] of routes.slice(0, 6)) {
+            searchedRoute = [departureId, arrivalId]
+            const url = new URL(SERPAPI_API)
+            url.searchParams.set("engine", "google_flights")
+            url.searchParams.set("api_key", apiKey)
+            url.searchParams.set("departure_id", departureId)
+            url.searchParams.set("arrival_id", arrivalId)
+            url.searchParams.set("outbound_date", input.startDate)
+            url.searchParams.set("type", "2")
+            url.searchParams.set("adults", String(input.travelers))
+            url.searchParams.set("currency", input.currency)
+            url.searchParams.set("hl", "en")
+            url.searchParams.set("gl", "in")
+            const result = await requestJson(url, {}, 60000)
+            body = result.body
+            responseStatus = result.response.status
+            const providerError = body?.error || (!result.response.ok ? providerMessage("SerpApi flight search", responseStatus) : "")
+            if (providerError) {
+                lastProviderError = providerError
+                if ([401, 403, 429].includes(responseStatus)) break
+                continue
+            }
+            const offers = [...(body?.best_flights || []), ...(body?.other_flights || [])]
+            normalized = offers
+                .map((offer, index) => normalizeFlight(offer, index, input.currency, body.google_flights_url))
+                .filter((offer) => Number.isFinite(offer.amount))
+                .sort((left, right) => left.amount - right.amount)
+                .slice(0, 8)
+            if (normalized.length) break
+        }
+        if (!normalized.length && lastProviderError) {
+            return { status: "unavailable", message: lastProviderError, offers: [] }
+        }
 
         return {
             status: normalized.length ? "ready" : "empty",
-            message: normalized.length ? "Flight options sorted by displayed fare. Confirm the final price with the booking provider." : "No flight offers were returned for these dates and route.",
-            route: { origin: origin.name, originCode: origin.id, destination: destination.name, destinationCode: destination.id },
+            message: normalized.length
+                ? "One-way flight options sorted by displayed fare. Confirm the final price with the booking provider."
+                : `No one-way flight offers were returned for ${searchedRoute[0]} to ${searchedRoute[1]} on ${input.startDate}. Try another departure date.`,
+            route: { origin: origin.name, originCode: searchedRoute[0], destination: destination.name, destinationCode: searchedRoute[1] },
             offers: normalized,
         }
     } catch (error) {
