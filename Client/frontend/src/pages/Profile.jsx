@@ -353,6 +353,11 @@ const Profile = () => {
   };
 
   const generateAiPlan = async () => {
+    if (!tripForm.origin.trim() || !tripForm.destination.trim()) {
+      toast.error("Enter both a starting point and destination to generate an itinerary.");
+      return;
+    }
+
     const daysFromDates =
       tripForm.start_date && tripForm.end_date
         ? Math.max(
