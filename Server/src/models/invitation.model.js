@@ -36,8 +36,28 @@ const preserveTripFriendships = async (tripId) => {
 
 const sendInvitation = async ({ trip_id, sender_id, receiver_id }) => {
     const query = `INSERT INTO trip_invitations (trip_id, sender_id, receiver_id) VALUES ($1, $2, $3) RETURNING *;`;
-    const result = await pool.query(query, [trip_id, sender_id, receiver_id]);
-    return result.rows[0];
+    try {
+        const result = await pool.query(query, [trip_id, sender_id, receiver_id]);
+        return result.rows[0];
+    } catch (error) {
+        if (error.code !== "23505") throw error;
+
+        const existing = await pool.query(
+            `SELECT * FROM trip_invitations WHERE trip_id = $1 AND receiver_id = $2;`,
+            [trip_id, receiver_id]
+        );
+        if (!existing.rows[0]) throw error;
+        if (existing.rows[0].status !== "rejected") return existing.rows[0];
+
+        const resent = await pool.query(
+            `UPDATE trip_invitations
+            SET status = 'pending', sender_id = $3
+            WHERE trip_id = $1 AND receiver_id = $2
+            RETURNING *;`,
+            [trip_id, receiver_id, sender_id]
+        );
+        return resent.rows[0];
+    }
 };
 
 const acceptInvitation = async ({ id, receiver_id }) => {
